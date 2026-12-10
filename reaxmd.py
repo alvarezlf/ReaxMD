@@ -34,8 +34,8 @@ def strider(file, s_val):
 def wannier(coor_w, coor_a, cutoff):    #vectorized
     coords_w = coor_w[:, 2:5].astype(float)
     coords_a = coor_a[:, 2:5].astype(float)
-    delta = (coords_a[np.newaxis, :, :] - coords_w[:, np.newaxis, :] + box_half) % box_size - box_half
-    dist_matrix = np.sqrt(np.sum(delta**2, axis=2))
+    delta_mat = (coords_a[np.newaxis, :, :] - coords_w[:, np.newaxis, :] + box_half) % box_size - box_half
+    dist_matrix = np.sqrt(np.sum(delta_mat**2, axis=2))
     conn_matrix = dist_matrix <= cutoff[np.newaxis, :]
     wann_step = [[tuple(coor_w[i, :2])] + [tuple(coor_a[j, :2]) for j in np.where(conn_matrix[i])[0]] for i in range(len(coor_w))]
     return wann_step
@@ -43,8 +43,8 @@ def wannier(coor_w, coor_a, cutoff):    #vectorized
 
 def coor2bond(coor_step, N, cutoff):    #vectorized
     coords = np.array([i[2:5] for i in coor_step]).astype(float)
-    delta = (coords[:, None, :] - coords[None, :, :] + box_half) % box_size - box_half
-    dist_matrix = np.sqrt(np.sum(delta**2, axis=2))
+    delta_mat = (coords[:, None, :] - coords[None, :, :] + box_half) % box_size - box_half
+    dist_matrix = np.sqrt(np.sum(delta_mat**2, axis=2))
     bond_matrix = (dist_matrix <= cutoff) & (np.triu(np.ones((N, N)), k=1).astype(bool))
     atom_list=[tuple(i[:2]) for i in coor_step]
     bond_step = [[atom_list[i]] + [tuple(atom_list[j]) for j in np.where(bond_matrix[i])[0]] for i in range(N)]
@@ -53,8 +53,8 @@ def coor2bond(coor_step, N, cutoff):    #vectorized
 def bond2elem(c_elem, c_rest, cutoff):
     coor_elem = c_elem[:, 2:5].astype(float)
     coor_rest = c_rest[:, 2:5].astype(float)
-    delta = (coor_rest[np.newaxis, :, :] - coor_elem[:, np.newaxis, :] + box_half) % box_size - box_half
-    dist_matrix = np.sqrt(np.sum(delta**2, axis=2))
+    delta_mat = (coor_rest[np.newaxis, :, :] - coor_elem[:, np.newaxis, :] + box_half) % box_size - box_half
+    dist_matrix = np.sqrt(np.sum(delta_mat**2, axis=2))
     bond_matrix = dist_matrix <= cutoff
     bond_step = [[tuple(c_elem[i, :2])] + [tuple(c_rest[j, :2]) for j in np.where(bond_matrix[i])[0]] for i in range(len(c_elem))]
     return bond_step
@@ -239,6 +239,7 @@ def reaxmd():
     rx_list=list()
     wc_list=list()
 #### ANALYSIS
+    print("ReaxMD version {0}".format(version_val))
     print('trajectory file: {0}'.format(filename))
     print('cell sides: {0} {1} {2} {3}'.format(args.A, args.B, args.C, 'a.u.' if args.atomic_units else 'Å'))
     print('atoms: {0}'.format(traj_N))
@@ -247,6 +248,18 @@ def reaxmd():
         print ("stride: {0}".format(args.stride))
     if args.timestep:
         print("time step: {0} a.u.".format(args.timestep))
+    if args.alpha != 1.30:
+        print("custom alpha: {0}".format(args.alpha))
+    if args.delta != 0.00:
+        print("custom delta: {0} angstroms".format(args.delta))
+    if args.beta != 1.30:
+        print("custom beta: {0}".format(args.beta))
+    if args.gamma != 0.40:
+        print("custom gamma: {0} angstroms".format(args.gamma))
+    if args.filter:
+        print("fast oscilations removed")
+    if args.element:
+        print("analysis limited to {0}".format(args.element))
 
 #### MAIN
     if args.element and not args.reaction_only:                                        #-e
@@ -264,7 +277,7 @@ def reaxmd():
                 types_rest = coor_0a2[:, 1]
                 r_elem = np.array([cov_rad[t] for t in types_elem])
                 r_rest = np.array([cov_rad[t] for t in types_rest])
-                cutoff_matrix = (r_elem[:, np.newaxis] + r_rest) * alpha
+                cutoff_matrix = (r_elem[:, np.newaxis] + r_rest) * args.alpha + args.delta
                 bond_0=bond2elem(coor_0a1, coor_0a2, cutoff_matrix)
             elif len(ELEM)==1:
                 coor_0e=np.array([i for i in coor_0 if i[1] in ELEM])
@@ -273,7 +286,7 @@ def reaxmd():
                 types_rest = coor_0r[:, 1]
                 r_elem = np.array([cov_rad[t] for t in types_elem])
                 r_rest = np.array([cov_rad[t] for t in types_rest])
-                cutoff_matrix = (r_elem[:, np.newaxis] + r_rest) * alpha
+                cutoff_matrix = (r_elem[:, np.newaxis] + r_rest) * args.alpha + args.delta
                 bond_0=bond2elem(coor_0e, coor_0r, cutoff_matrix)
             if args.stride:
                 strider(traj_file, args.stride)
@@ -281,7 +294,6 @@ def reaxmd():
             else:
                 s+=1
             while s<=traj_steps:
-#            for s in range (2,traj_steps+1):
                 coor_1=step2coor(traj_file,traj_N)
                 if ELEM and len(ELEM)==2:
                     coor_1a1=np.array([i for i in coor_1 if i[1]==ELEM[0]])
@@ -302,7 +314,7 @@ def reaxmd():
                         print('')
                     for i in rx:
                         i.insert(0,s)
-                        if not out_filter:
+                        if not args.filter:
                             print_reac(i)
                         rx_list.append(i)
                 coor_0=coor_1
@@ -323,8 +335,8 @@ def reaxmd():
             coor_0=np.array([i for i in coor_0 if i[1]!="X"])
             atom_types = coor_0[:, 1]
             covrad_matrix = np.array([cov_rad[t] for t in atom_types])
-            cutoff_matrix = (covrad_matrix[:, None] + covrad_matrix) * alpha
-            cutoff_wannier = beta * covrad_matrix + gamma
+            cutoff_matrix = (covrad_matrix[:, None] + covrad_matrix) * args.alpha + args.delta
+            cutoff_wannier = args.beta * covrad_matrix + args.gamma
             N_at=len(coor_0)
             bond_0=coor2bond(coor_0, N_at, cutoff_matrix)
             wann_0=wannier(coor_w0, coor_0, cutoff_wannier)
@@ -334,7 +346,6 @@ def reaxmd():
             else:
                 s+=1
             while s<=traj_steps:
-#            for s in range (2,traj_steps+1):
                 coor_1=step2coor(traj_file,traj_N)
                 coor_w1=np.array([i for i in coor_1 if i[1]=="X"])
                 coor_1=np.array([i for i in coor_1 if i[1]!="X"])
@@ -346,7 +357,7 @@ def reaxmd():
                         print('')
                     for i in rx:
                         i.insert(0,s)
-                        if not out_filter:
+                        if not args.filter:
                             print_reac(i)
                         rx_list.append(i)
                 wann=bond2reac(wann_0, wann_1)
@@ -368,7 +379,7 @@ def reaxmd():
 
         if not wc_list:
             print("\nNo Wannier center's movement found!")
-        elif not out_filter:
+        elif not args.filter:
             print()
             for i in wc_list:
                 print_wann(i)
@@ -380,7 +391,7 @@ def reaxmd():
             checkdummy(coor_0)
             atom_types = [i[1] for i in coor_0]
             covrad_matrix = np.array([cov_rad[t] for t in atom_types])
-            cutoff_matrix = (covrad_matrix[:, None] + covrad_matrix) * alpha
+            cutoff_matrix = (covrad_matrix[:, None] + covrad_matrix) * args.alpha + args.delta
             bond_0=coor2bond(coor_0, traj_N, cutoff_matrix)
             if args.stride:
                 strider(traj_file, args.stride)
@@ -388,7 +399,6 @@ def reaxmd():
             else:
                 s+=1
             while s<=traj_steps:
-            #for s in range (2,traj_steps+1):
                 coor_1=step2coor(traj_file, traj_N)
                 bond_1=coor2bond(coor_1, traj_N, cutoff_matrix)
                 rx=bond2reac(bond_0,bond_1)
@@ -397,7 +407,7 @@ def reaxmd():
                         print('')
                     for i in rx:
                         i.insert(0,s)
-                        if not out_filter:
+                        if not args.filter:
                             print_reac(i)
                         rx_list.append(i)
                 coor_0=coor_1
@@ -410,7 +420,7 @@ def reaxmd():
                     s+=1
 
 
-    if out_filter:
+    if args.filter:
         if rx_list:
             rx_list = reax_filter (rx_list)
             for i in rx_list:
@@ -433,7 +443,7 @@ def reaxmd():
             coor_0=coor_nw
         atom_types = [i[1] for i in  coor_0]
         covrad_matrix = np.array([cov_rad[t] for t in atom_types])
-        cutoff_matrix = (covrad_matrix[:, None] + covrad_matrix) * alpha
+        cutoff_matrix = (covrad_matrix[:, None] + covrad_matrix) * args.alpha + args.delta
         bond_0=coor2bond(coor_0, len(coor_0), cutoff_matrix)
         strider(traj_file, traj_steps-1)
         coor_1=step2coor(traj_file, traj_N)
@@ -453,12 +463,12 @@ def reaxmd():
     print('{0}'.format(net_reaction(mole_0, mole_1, rx)))
     
 #### WRITE MOLECULES FILE
-    if args.options and ('m' in write_opt) and rx_list:     #-o m
+    if args.reactive_molecules and rx_list:     #-o m
         react_list=reactive_molecules(mole_0, rx_list)
         with open(fname+'-molecules.txt', 'w') as mole_file:
             mole_file.write('{0}\n{1}\n'.format(filename, traj_N))
             mole_file.write(r'# List of reactive molecules generated automatically by ReaxMD.'+'\n')
-            if out_filter or args.reaction_only:
+            if args.filter or args.reaction_only:
                 mole_file.write(r'# Warning: List created by reduced analysis and may not represent all reactive molecules.'+'\n')
             for i in react_list:
                 for j in i:
@@ -471,31 +481,13 @@ def reaxmd():
         if not all_list:
             print("Nothing to write!")
         else:
-            xyz_highlight(filename, fname+"-H.xyz", all_list, "Si", "He")
+            xyz_highlight(filename, fname+"-highlight.xyz", all_list, "Si", "He")
 
- #### BENCHMARKING
-    if benchmarking:                                        #-o b
-        t3=timer()
-        date1=datetime.now().strftime("%X %d/%m/%y")
-        print("\n###################################################")
-        print("##  ReaxMD Version   {0}".format(version_val))
-        if args.radii:
-            print("##  COVALENT RADII   {0}".format(cov_rad_file))
-        else:
-            print("##  COVALENT RADII   {0}".format('doi.org/10.1039/B801115J'))
-        print("##  ALPHA VALUE      {0}".format(alpha))
-        if wc_activate:
-            print("##  BETA VALUE       {0}".format(beta))
-            print("##  GAMMA VALUE      {0}".format(gamma))
-        if out_filter:
-            print("##  FAST OSCILATIONS FILTERED")
-        print("##  EXECUTION TIME   {0}".format(chrono(t0,t3)))
-        print("###################################################")
 
     return rx_list, wc_list
 
 if __name__ == "__main__":
-    version_val="260107"
+    version_val="261210"
 
     import os
     import sys
@@ -504,22 +496,46 @@ if __name__ == "__main__":
     from collections import Counter
 #### INPUT
     parser=argparse.ArgumentParser()
-    parser.add_argument("trajectory_files", nargs = '*', help="Path(s) to trajectory file(s).")
-    parser.add_argument("A", type=float, help="A length of the cell in Angstrom.")
-    parser.add_argument("B", type=float, help="B length of the cell in Angstrom.")
-    parser.add_argument("C", type=float, help="C length of the cell in Angstrom.")
-    parser.add_argument("-au", "--atomic_units", action="store_true", help="Specifies that the cell side lengths are in atomic units.")
-    parser.add_argument("-a", "--alpha", type=float, default=1.30, help="Alpha value for bond lengths as a*(r_i + r_j). Default value: 1.30")
-    parser.add_argument("-b", "--beta", type=float, default=1.30, help="Beta value for Wannier centers proximities as (b*r_i + g). Default value: 1.30")
-    parser.add_argument("-g", "--gamma", type=float, default=0.40, help="Gamma value for Wannier centers proximities as (b*r_i + g). Default value: 0.40")
-    parser.add_argument("-e", "--element", type=str, help=("\"-e El\" analyzes only the bonds involving element El.\n"
-                        "\"-e E1-E2\" analyzes only bonds between elements E1 and E2."))
-    parser.add_argument("-o", "--options", type=str, help=("\"-o hmwfi\", where: h writes a trajectory file \"trajectory_file-H.xyz\", where the atoms involved in reactions are replaced by Si and the Wannier centers (include \"w\" as option) by He. m writes a file \"trajectory-molecules.txt\" with the reactive molecules. w analyzes the Wannier centers. f filters equilibrium reactions within 100 MD steps. i prints the working parameters information at the end."))
-    parser.add_argument("-r", "--radii", type=str, help="Alternative full path to covalent radii data.")
-    parser.add_argument("-ro", "--reaction_only", action='store_true', help="Print reaction only.")
-    parser.add_argument("-s", "--stride", type=int, help="Jumps the specified amount of steps.")
-    parser.add_argument("-t", "--timestep", type=float, help="Prints the time in ps next to the step number. Timestep = (MD timestep) x (MD steps between trajectory steps)")
-    parser.add_argument('-v', '--version', action='version', version='ReaxMD version {0}'.format(version_val), help='Print version information')
+    parser.add_argument("trajectory_files", nargs = '*', 
+                        help="Path(s) to trajectory file(s).")
+    parser.add_argument("A", type=float, 
+                        help="A length of the cell in Angstrom.")
+    parser.add_argument("B", type=float, 
+                        help="B length of the cell in Angstrom.")
+    parser.add_argument("C", type=float, 
+                        help="C length of the cell in Angstrom.")
+    parser.add_argument("-au", "--atomic_units", action="store_true", 
+                        help="Cell sides in atomic units.")
+    
+    parser.add_argument("-a", "--alpha", type=float, default=1.30, 
+                        help="Custom alpha for bond length cutoff, calculated as [a*(r_i + r_j) + d]. Default value: 1.30.")
+    parser.add_argument("-d", "--delta", type=float, default=0.00, 
+                        help="Custom delta for bond length cutoff, calculated as [a*(r_i + r_j) + d]. Default value: 0.00.")
+    parser.add_argument("-b", "--beta", type=float, default=1.30,  
+                        help="Custom beta for Wannier centers proximities, calculated as [b*r_i + g]. Default value: 1.30.")
+    parser.add_argument("-g", "--gamma", type=float, default=0.40, 
+                        help="Custom gamma for Wannier centers proximities, calculated as [b*r_i + g]. Default value: 0.40 A.")
+    
+    parser.add_argument("-e", "--element", type=str, 
+                        help=("Limit the analysis to the given element (\"-e E\") or bond (\"-e E1-E2\")."))
+    parser.add_argument("-f", "--filter", action='store_true', 
+                        help="Remove reversible reactions within 100 MD steps from the output.")
+    parser.add_argument("--highlight", action='store_true', 
+                        help="Write a trajectory file \"trajectory_file-highlight.xyz\" with reactive atoms replaced by Si and Wannier centers by He.")
+    parser.add_argument("-m", "--reactive_molecules", action='store_true', 
+                        help="List atoms in reactive molescules and store them in trajectory-molecules.txt.")
+    parser.add_argument("--radii", type=str, 
+                        help="Alternative full path to covalent radii data.")
+    parser.add_argument("-ro", "--reaction_only", action='store_true', 
+                        help="Print reaction only.")
+    parser.add_argument("-s", "--stride", type=int, 
+                        help="Skips the specified amount of steps.")
+    parser.add_argument("-t", "--timestep", type=float, 
+                        help="Calculate the time in picoseconds from the given time step.")
+    parser.add_argument("-w", "--wannier", action='store_true', 
+                        help="Activates the analyzes the Wannier centers.")
+    parser.add_argument('-v', '--version', action='version', version='ReaxMD version {0}'.format(version_val), 
+                        help='Show version information.')
     args=parser.parse_args()
 
     #### CONFIGURATION
@@ -528,22 +544,8 @@ if __name__ == "__main__":
         box_size = box_size * 0.529177210903
     box_half = box_size/2
 
-    alpha=args.alpha
-    beta=args.beta
-    gamma=args.gamma
-
-    write_opt=args.options
-
-    benchmarking=(args.options) and ("i" in write_opt)      #timer
-    if benchmarking:
-        from datetime import datetime
-        from timeit import default_timer as timer
-        t0=timer()
-        date0=datetime.now().strftime("%X %d/%m/%y")
-
-    wc_activate=(args.options) and ("w" in write_opt)
-    out_filter = write_opt and ("f" in write_opt)
-    th_activate=(args.options) and ("h" in write_opt)
+    wc_activate = args.wannier
+    th_activate = args.highlight
     normal= (not args.element) and (not wc_activate) and (not args.reaction_only)
 
     if args.element:
